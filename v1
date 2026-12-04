@@ -1,0 +1,50 @@
+/**
+ * Cloudflare Email Worker: forward one incoming address to several recipients.
+ *
+ * Every address in ROUTES must already be a VERIFIED destination address in
+ * your Cloudflare account (Email Routing > Destination Addresses).
+ * message.forward() fails for unverified addresses.
+ */
+
+// Incoming address (lowercase) -> list of destinations.
+const ROUTES = {
+  "office@mryyanthompson.com": [
+    "connor@mryyanthompson.com",
+    "badria@mryyanthompson.com",
+  ],
+  
+};
+
+// Used when the incoming address isn't in ROUTES (e.g. catch-all rule).
+// Set to [] to reject unknown addresses instead.
+const DEFAULT_DESTINATIONS = ["badriam4@gmail.com", "connorthompson4@pm.me"];
+
+export default {
+  async email(message, env, ctx) {
+    const to = (message.to || "").toLowerCase();
+    const destinations = ROUTES[to] ?? DEFAULT_DESTINATIONS;
+
+    if (destinations.length === 0) {
+      message.setReject("Address not found");
+      return;
+    }
+
+    // Forward to all destinations in parallel; one failure doesn't stop the rest.
+    const results = await Promise.allSettled(
+      destinations.map((addr) =>
+        message.forward(addr, new Headers({ "X-Original-To": to }))
+      )
+    );
+
+    const failed = results
+      .map((r, i) => (r.status === "rejected" ? `${destinations[i]}: ${r.reason}` : null))
+      .filter(Boolean);
+
+    if (failed.length) console.error("Forward failures:", failed);
+
+    // If nothing got delivered, bounce so the sender knows.
+    if (failed.length === destinations.length) {
+      message.setReject("Temporary delivery failure");
+    }
+  },
+};
